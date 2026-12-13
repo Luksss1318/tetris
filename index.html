@@ -2,36 +2,444 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>My Tetris</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Tetris</title>
     <style>
+      :root {
+        --bg: #1b2a2f;
+        --panel: #243a40;
+        --ink: #e8f1ee;
+        --muted: #8fb0a8;
+        --accent: #f2b134;
+      }
+      @media (prefers-color-scheme: light) {
+        :root {
+          --bg: #dfe9e5;
+          --panel: #c7d9d3;
+          --ink: #18302b;
+          --muted: #4d6b63;
+          --accent: #b8570f;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
       body {
         margin: 0;
-        background: #111;
-        color: #eee;
-        font-family: sans-serif;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--bg);
+        color: var(--ink);
+        font-family: "Trebuchet MS", Verdana, sans-serif;
+        padding: 12px;
+      }
+      .wrap {
+        display: flex;
+        gap: 20px;
+        align-items: flex-start;
+        flex-wrap: wrap;
+        justify-content: center;
+      }
+      canvas {
+        background: #0e181b;
+        border: 4px solid var(--panel);
+        border-radius: 6px;
+        max-width: 100%;
+      }
+      .side {
+        width: 180px;
         display: flex;
         flex-direction: column;
-        align-items: center;
+        gap: 14px;
       }
-      iframe {
+      h1 {
+        margin: 0;
+        font-size: 1.8rem;
+        letter-spacing: 0.04em;
+      }
+      .box {
+        background: var(--panel);
+        border-radius: 6px;
+        padding: 10px 12px;
+      }
+      .box span {
+        display: block;
+        color: var(--muted);
+        font-size: 0.8rem;
+      }
+      .box b {
+        font-size: 1.5rem;
+      }
+      button {
+        font: inherit;
+        padding: 10px;
         border: 0;
-        margin-top: 20px;
+        border-radius: 6px;
+        background: var(--accent);
+        color: #1b1b1b;
+        font-weight: bold;
+        cursor: pointer;
+      }
+      button:focus-visible {
+        outline: 3px solid var(--ink);
+        outline-offset: 2px;
+      }
+      p {
+        margin: 0;
+        color: var(--muted);
+        font-size: 0.85rem;
+        line-height: 1.5;
+      }
+      .touch {
+        display: none;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 6px;
+      }
+      @media (pointer: coarse) {
+        .touch {
+          display: grid;
+        }
       }
     </style>
   </head>
   <body>
-    <h1>Tetris</h1>
-    <iframe
-      src="https://scratch.mit.edu/projects/1450884222/embed"
-      width="485"
-      height="402"
-      frameborder="0"
-      scrolling="no"
-      allowfullscreen
-    >
-    </iframe>
-    <p>
-      Click the game, then press the green flag. Arrow keys: move, rotate, drop.
-    </p>
+    <div class="wrap">
+      <canvas
+        id="board"
+        width="300"
+        height="600"
+        aria-label="Tetris board"
+      ></canvas>
+      <div class="side">
+        <h1>Tetris</h1>
+        <div class="box"><span>Score</span><b id="score">0</b></div>
+        <div class="box"><span>Lines</span><b id="lines">0</b></div>
+        <div class="box">
+          <span>Next</span
+          ><canvas
+            id="next"
+            width="120"
+            height="90"
+            style="border: 0; background: transparent"
+          ></canvas>
+        </div>
+        <button id="start">Start game</button>
+        <p>
+          Left / right: move<br />Up: rotate<br />Down: soft drop<br />Space:
+          hard drop<br />P: pause
+        </p>
+        <div class="touch">
+          <button data-k="ArrowLeft" aria-label="Left">&larr;</button>
+          <button data-k="ArrowUp" aria-label="Rotate">&#8635;</button>
+          <button data-k="ArrowRight" aria-label="Right">&rarr;</button>
+          <button data-k=" " aria-label="Drop">&darr;</button>
+        </div>
+      </div>
+    </div>
+    <script>
+      const COLS = 10,
+        ROWS = 20,
+        S = 30;
+      const cv = document.getElementById("board"),
+        ctx = cv.getContext("2d");
+      const nx = document.getElementById("next").getContext("2d");
+      const COLORS = [
+        null,
+        "#4dd0e1",
+        "#f2d03b",
+        "#b06be0",
+        "#6fcf6f",
+        "#ef5b5b",
+        "#4f7be8",
+        "#f28c38",
+      ];
+      // I, O, T, S, Z, J, L as [x,y] cells inside their bounding box
+      const SHAPES = [
+        null,
+        [
+          [0, 1],
+          [1, 1],
+          [2, 1],
+          [3, 1],
+        ],
+        [
+          [1, 0],
+          [2, 0],
+          [1, 1],
+          [2, 1],
+        ],
+        [
+          [1, 0],
+          [0, 1],
+          [1, 1],
+          [2, 1],
+        ],
+        [
+          [1, 0],
+          [2, 0],
+          [0, 1],
+          [1, 1],
+        ],
+        [
+          [0, 0],
+          [1, 0],
+          [1, 1],
+          [2, 1],
+        ],
+        [
+          [0, 0],
+          [0, 1],
+          [1, 1],
+          [2, 1],
+        ],
+        [
+          [2, 0],
+          [0, 1],
+          [1, 1],
+          [2, 1],
+        ],
+      ];
+      const SIZE = [0, 4, 4, 3, 3, 3, 3, 3]; // bounding box size per piece (O handled as 4 but never rotated)
+
+      let grid,
+        piece,
+        nextType,
+        score,
+        lines,
+        over,
+        running,
+        paused,
+        timer,
+        delay;
+
+      function newGrid() {
+        return Array.from({ length: ROWS }, () => Array(COLS).fill(0));
+      }
+      function bag() {
+        return 1 + Math.floor(Math.random() * 7);
+      }
+
+      function makePiece(t) {
+        return { t, x: 3, y: 0, cells: SHAPES[t].map((c) => c.slice()) };
+      }
+
+      function fits(cells, px, py) {
+        for (const [cx, cy] of cells) {
+          const x = px + cx,
+            y = py + cy;
+          if (x < 0 || x >= COLS || y >= ROWS) return false;
+          if (y >= 0 && grid[y][x]) return false;
+        }
+        return true;
+      }
+
+      function rotated(p) {
+        if (p.t === 2) return p.cells;
+        const n = SIZE[p.t];
+        return p.cells.map(([x, y]) => [n - 1 - y, x]); // clockwise
+      }
+
+      function spawn() {
+        piece = makePiece(nextType);
+        nextType = bag();
+        drawNext();
+        if (!fits(piece.cells, piece.x, piece.y)) endGame();
+      }
+
+      function lock() {
+        for (const [cx, cy] of piece.cells) {
+          const y = piece.y + cy;
+          if (y >= 0) grid[y][piece.x + cx] = piece.t;
+        }
+        clearLines();
+        spawn();
+      }
+
+      function clearLines() {
+        let n = 0;
+        for (let r = ROWS - 1; r >= 0; ) {
+          if (grid[r].every((v) => v)) {
+            grid.splice(r, 1);
+            grid.unshift(Array(COLS).fill(0));
+            n++;
+          } else r--;
+        }
+        if (n) {
+          score += n * n * 100;
+          lines += n;
+          delay = Math.max(100, 600 - Math.floor(lines / 10) * 50);
+          restartTimer();
+          document.getElementById("score").textContent = score;
+          document.getElementById("lines").textContent = lines;
+        }
+      }
+
+      function move(dx, dy) {
+        if (fits(piece.cells, piece.x + dx, piece.y + dy)) {
+          piece.x += dx;
+          piece.y += dy;
+          return true;
+        }
+        return false;
+      }
+
+      function rotate() {
+        const r = rotated(piece);
+        for (const k of [0, -1, 1, -2, 2]) {
+          if (fits(r, piece.x + k, piece.y)) {
+            piece.cells = r;
+            piece.x += k;
+            return;
+          }
+        }
+      }
+
+      function hardDrop() {
+        while (move(0, 1)) score += 2;
+        document.getElementById("score").textContent = score;
+        lock();
+      }
+
+      function tick() {
+        if (!move(0, 1)) lock();
+        draw();
+      }
+
+      function restartTimer() {
+        clearInterval(timer);
+        timer = setInterval(() => {
+          if (running && !paused) tick();
+        }, delay);
+      }
+
+      function cell(c, x, y, t, size) {
+        c.fillStyle = COLORS[t];
+        c.fillRect(x * size + 1, y * size + 1, size - 2, size - 2);
+        c.fillStyle = "rgba(255,255,255,.22)";
+        c.fillRect(x * size + 1, y * size + 1, size - 2, 4);
+      }
+
+      function draw() {
+        ctx.clearRect(0, 0, cv.width, cv.height);
+        ctx.strokeStyle = "rgba(255,255,255,.05)";
+        for (let x = 1; x < COLS; x++) {
+          ctx.beginPath();
+          ctx.moveTo(x * S, 0);
+          ctx.lineTo(x * S, cv.height);
+          ctx.stroke();
+        }
+        for (let y = 1; y < ROWS; y++) {
+          ctx.beginPath();
+          ctx.moveTo(0, y * S);
+          ctx.lineTo(cv.width, y * S);
+          ctx.stroke();
+        }
+        for (let y = 0; y < ROWS; y++)
+          for (let x = 0; x < COLS; x++)
+            if (grid[y][x]) cell(ctx, x, y, grid[y][x], S);
+        if (piece && !over) {
+          let gy = piece.y;
+          while (fits(piece.cells, piece.x, gy + 1)) gy++;
+          ctx.globalAlpha = 0.25;
+          for (const [cx, cy] of piece.cells)
+            cell(ctx, piece.x + cx, gy + cy, piece.t, S);
+          ctx.globalAlpha = 1;
+          for (const [cx, cy] of piece.cells)
+            if (piece.y + cy >= 0)
+              cell(ctx, piece.x + cx, piece.y + cy, piece.t, S);
+        }
+        if (over || paused || !running) {
+          ctx.fillStyle = "rgba(0,0,0,.65)";
+          ctx.fillRect(0, 0, cv.width, cv.height);
+          ctx.fillStyle = "#fff";
+          ctx.textAlign = "center";
+          ctx.font = "bold 34px Trebuchet MS, sans-serif";
+          ctx.fillText(
+            over ? "GAME OVER" : paused ? "PAUSED" : "PRESS START",
+            cv.width / 2,
+            cv.height / 2,
+          );
+        }
+      }
+
+      function drawNext() {
+        nx.clearRect(0, 0, 120, 90);
+        const cells = SHAPES[nextType],
+          size = 22;
+        const w = Math.max(...cells.map((c) => c[0])) + 1,
+          h = Math.max(...cells.map((c) => c[1])) + 1;
+        const ox = (120 - w * size) / 2 / size,
+          oy = (90 - h * size) / 2 / size;
+        for (const [x, y] of cells) cell(nx, x + ox, y + oy, nextType, size);
+      }
+
+      function endGame() {
+        over = true;
+        running = false;
+        clearInterval(timer);
+        document.getElementById("start").textContent = "Play again";
+      }
+
+      function start() {
+        grid = newGrid();
+        score = 0;
+        lines = 0;
+        over = false;
+        paused = false;
+        running = true;
+        delay = 600;
+        document.getElementById("score").textContent = 0;
+        document.getElementById("lines").textContent = 0;
+        document.getElementById("start").textContent = "Restart";
+        nextType = bag();
+        spawn();
+        restartTimer();
+        draw();
+      }
+
+      function press(key) {
+        if (key === "p" || key === "P") {
+          if (running) {
+            paused = !paused;
+            draw();
+          }
+          return;
+        }
+        if (!running || paused) return;
+        if (key === "ArrowLeft") move(-1, 0);
+        else if (key === "ArrowRight") move(1, 0);
+        else if (key === "ArrowDown") {
+          if (move(0, 1)) score += 1;
+          document.getElementById("score").textContent = score;
+        } else if (key === "ArrowUp") rotate();
+        else if (key === " ") hardDrop();
+        draw();
+      }
+
+      document.addEventListener("keydown", (e) => {
+        if (
+          ["ArrowLeft", "ArrowRight", "ArrowDown", "ArrowUp", " "].includes(
+            e.key,
+          )
+        )
+          e.preventDefault();
+        press(e.key);
+      });
+      document
+        .querySelectorAll("[data-k]")
+        .forEach((b) => b.addEventListener("click", () => press(b.dataset.k)));
+      document.getElementById("start").addEventListener("click", (e) => {
+        start();
+        e.target.blur();
+      });
+
+      grid = newGrid();
+      nextType = bag();
+      running = false;
+      drawNext();
+      draw();
+    </script>
   </body>
 </html>
